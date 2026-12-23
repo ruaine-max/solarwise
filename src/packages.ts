@@ -94,9 +94,15 @@ export const PACKAGES: SolarPackage[] = [
     suitableFor: ["Multiple inverter AC units", "Several refrigerators and freezers", "Washing machine and dryer, subject to load", "Water pumps", "Home office equipment", "Security and surveillance systems", "Kitchen appliances"]
   },
   {
-    id: "tt-20kw-4096kwh", name: "20kW + 40.96kWh", group: "Commercial and large home", ...TT, price: 349900, kind: "system",
-    solarKw: 20, inverterKw: 20, batteryKwhNominal: 40.96, specsAssumed: true,
+    id: "tt-20kw-28kwh", name: "20kW + 28kWh", group: "Commercial and large home", ...TT, price: 349900, kind: "system",
+    solarKw: 20, inverterKw: 20, batteryKwhNominal: 28, specsAssumed: true,
     summary: "Large homes and small businesses, with load management.",
+    suitableFor: ["Several AC units", "Multiple refrigerators and freezers", "Water pumps", "Washing machines", "Computers and office equipment", "Security systems", "Most household appliances, with load management"]
+  },
+  {
+    id: "tt-20kw-4096kwh", name: "20kW + 40.96kWh", group: "Commercial and large home", ...TT, price: 420900, kind: "system",
+    solarKw: 20, inverterKw: 20, batteryKwhNominal: 40.96, specsAssumed: true,
+    summary: "Same 20kW system with a larger battery for longer backup.",
     suitableFor: ["Several AC units", "Multiple refrigerators and freezers", "Water pumps", "Washing machines", "Computers and office equipment", "Security systems", "Most household appliances, with load management"]
   },
   {

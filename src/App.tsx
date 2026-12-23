@@ -437,6 +437,6 @@ export default function App() {
         <div className="side-note"><ShieldCheck size={19}/><div><b>No one-size-fits-all system.</b><p>SolarWise sizes both an off-grid and a hybrid system so you can compare them before you spend money.</p></div></div>
       </aside>
     </div>
-    <footer><b>SolarWise</b><span>Built for informed energy decisions.</span><span>Development build 0.5.0</span></footer>
+    <footer><b>SolarWise</b><span>Built for informed energy decisions.</span><span>Development build 0.5.1</span></footer>
   </main>;
 }
