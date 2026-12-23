@@ -9,7 +9,7 @@ import type { ParsedBill } from "./billing";
 import { scanBillImage } from "./billScan";
 import { recommendSystems, scopeLabels } from "./system";
 import type { BackupScope } from "./system";
-import { packagesFor, evaluatePackage, matchPackages } from "./packages";
+import { packagesFor, evaluatePackage, matchPackages, buildGrowthPlan } from "./packages";
 import type { PackageFit, PackageMatch, SolarPackage } from "./packages";
 
 const initial: Appliance[] = [
@@ -102,6 +102,8 @@ export default function App() {
   }, [rec, yieldVal, catalogue, dodPct, effPct, backupHours, tariff, monthlyKwh]);
   const hybMatch = useMemo(() => matchPackages(fits, "hybrid"), [fits]);
   const offMatch = useMemo(() => matchPackages(fits, "offgrid"), [fits]);
+  const plan = useMemo(() => buildGrowthPlan(fits, { backupHours, offsetTargetPct: offsetPct }, offMatch.best), [fits, backupHours, offsetPct, offMatch]);
+  const fitById = useMemo(() => new Map(fits.map(f => [f.pkg.id, f])), [fits]);
   const pm = (pk: SolarPackage) => `${pk.currency === "TTD" ? "TT$" : pk.currency + " "}${Math.round(pk.price).toLocaleString("en-US")}`;
   const hrs = (n: number) => n >= 48 ? `${(n / 24).toFixed(1)} days` : `${n.toFixed(0)} hours`;
 
@@ -358,18 +360,42 @@ export default function App() {
                 return <tr key={f.pkg.id} className={best?"best":""}>
                   <td><b>{f.pkg.name}</b><small>{f.pkg.group}</small></td>
                   <td>{pm(f.pkg)}</td>
-                  {f.complete ? <>
-                    <td>{hrs(f.backupHours)}</td>
-                    <td>{Math.round(f.solarOffsetPct)}%</td>
-                    <td>{f.monthlySavings!==null ? cost(f.monthlySavings) : "–"}</td>
-                    <td>{f.paybackYears!==null ? `${f.paybackYears.toFixed(1)} yrs` : "–"}</td>
-                    <td>{best ? "Best match" : f.meetsHybrid ? "Meets your goal" : !f.inverterCoversBackup ? "Inverter too small" : "Backup too short"}</td>
-                  </> : <td colSpan={5} className="muted">Components only. Battery and inverter must be confirmed with your installer.</td>}
+                  <td>{f.complete ? hrs(f.backupHours) : "–"}</td>
+                  <td>{Math.round(f.solarOffsetPct)}%</td>
+                  <td>{f.monthlySavings!==null ? cost(f.monthlySavings) : "–"}</td>
+                  <td>{f.paybackYears!==null ? `${f.paybackYears.toFixed(1)} yrs${f.complete?"":"*"}` : "–"}</td>
+                  <td>{!f.complete ? "Components only" : best ? "Best match" : f.meetsHybrid ? "Meets your goal" : !f.inverterCoversBackup ? "Inverter too small" : "Backup too short"}</td>
                 </tr>;
               })}
             </tbody></table></div>
-            <small className="tariff-meta">Backup hours assume the battery alone, with no sun. Solar share and savings follow your tariff tiers and assume no payment for exported power. For the residential and commercial packages, the first number in the name is assumed to be both the solar array and inverter rating, and batteries are assumed to be lithium at the usable depth in your assumptions (the 1.2kW package uses its lead-acid 50%). Confirm exact specs with the installer.</small>
-            <div className="pkg-details">{catalogue.map(pk=><details key={pk.id}><summary>{pk.name} · {pm(pk)}</summary><p>{pk.summary}</p><ul>{pk.suitableFor.map(x=><li key={x}>{x}</li>)}</ul>{pk.caution && <p className="muted">{pk.caution}</p>}</details>)}</div>
+            <small className="tariff-meta">*Components packages have no battery or inverter listed, so their savings assume you add the equipment needed to use the power, and their payback excludes that extra cost. The wind turbine's output is not counted because it depends on wind conditions. Backup hours assume the battery alone, with no sun. Solar share and savings follow your tariff tiers and assume no payment for exported power. For the residential and commercial packages, the first number in the name is assumed to be both the solar array and inverter rating, and batteries are assumed to be lithium at the usable depth in your assumptions (the 1.2kW package uses its lead-acid 50%). Confirm exact specs with the installer.</small>
+            <div className="pkg-details">{catalogue.map(pk=><details key={pk.id}><summary>{pk.name} · {pm(pk)}{fitById.get(pk.id)?.monthlySavings!=null ? ` · saves ≈ ${cost(fitById.get(pk.id)!.monthlySavings!)} / month` : ""}</summary><p>{pk.summary}</p><ul>{pk.suitableFor.map(x=><li key={x}>{x}</li>)}</ul>{pk.caution && <p className="muted">{pk.caution}</p>}</details>)}</div>
+          </div>}
+        </>}
+
+        {catalogue.length>0 && fits.length>0 && <>
+          <div className="section-heading"><div><span className="step">07</span><div><h2>Plan to add more power over time</h2><p>Start with what you can afford now and grow towards your goals, one package step at a time.</p></div></div></div>
+          {plan.length===0 ? <div className="panel"><p className="muted">No single package meets your backup goal yet, so a staged plan from this catalogue is not possible. Reduce the backup hours or appliances, or ask the installer for a custom system.</p></div> : <div className="panel plan">
+            <ol className="plan-list">
+              {plan.map(st=>{
+                const f=st.fit;
+                return <li key={st.fit.pkg.id}>
+                  <div className="plan-dot">{st.index}</div>
+                  <div className="plan-body">
+                    <div className="plan-title"><span>{st.title}</span><b>{f.pkg.name}</b><em>{pm(f.pkg)}</em></div>
+                    <small className="plan-goals">{st.goals.join(" · ")}</small>
+                    <div className="plan-stats">
+                      <span>Backup for your chosen appliances<b>{hrs(f.backupHours)}</b></span>
+                      <span>Whole-house backup<b>{hrs(f.wholeHouseBackupHours)}</b></span>
+                      <span>Solar covers<b>{Math.round(f.solarOffsetPct)}%</b></span>
+                      <span>Saves<b>{f.monthlySavings!==null?`${cost(f.monthlySavings)} / month`:"–"}</b></span>
+                    </div>
+                    {st.stepCost!==null && <small className="plan-step">Cost of this step: about <strong>{pm({...f.pkg, price: st.stepCost})}</strong> more than stage {st.index-1}.{st.yearsOfSavingsToFund!==null && (st.yearsOfSavingsToFund>10 ? ` Savings from the previous stage alone would take about ${Math.round(st.yearsOfSavingsToFund)} years to cover it, so plan to fund this step separately.` : ` Savings from the previous stage would cover it in about ${st.yearsOfSavingsToFund.toFixed(1)} years.`)}</small>}
+                  </div>
+                </li>;
+              })}
+            </ol>
+            <small className="tariff-meta">This plan assumes each step reuses the equipment from the stage before and costs the difference between the two package prices. Whether a package can really be expanded (more panels, a second inverter or more battery modules) and what that costs must be confirmed with the installer before you buy the first stage. Dates are not suggested: move up when your budget and needs change.</small>
           </div>}
         </>}
         </section>
@@ -411,6 +437,6 @@ export default function App() {
         <div className="side-note"><ShieldCheck size={19}/><div><b>No one-size-fits-all system.</b><p>SolarWise sizes both an off-grid and a hybrid system so you can compare them before you spend money.</p></div></div>
       </aside>
     </div>
-    <footer><b>SolarWise</b><span>Built for informed energy decisions.</span><span>Development build 0.4.0</span></footer>
+    <footer><b>SolarWise</b><span>Built for informed energy decisions.</span><span>Development build 0.5.0</span></footer>
   </main>;
 }

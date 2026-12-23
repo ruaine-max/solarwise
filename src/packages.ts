@@ -144,6 +144,10 @@ export interface PackageFit {
   autonomyDays: number;
   offgridSolarCoverage: number; // 0–1+ of daily whole-house use the array can supply
   inverterCoversHouse: boolean;
+  /** Hours the battery alone could run the WHOLE house (all appliances). */
+  wholeHouseBackupHours: number;
+  /** 'system' = complete package; 'solar-only' = components, assumes you add the inverter/battery needed to use the power. */
+  savingsBasis: "system" | "solar-only";
   // Hybrid view (backed-up loads only)
   backupHours: number;
   inverterCoversBackup: boolean;
@@ -176,7 +180,7 @@ export function evaluatePackage(pkg: SolarPackage, ctx: PackageContext): Package
   const offsetKwh = offsetShare * ctx.monthlyKwh;
 
   let monthlySavings: number | null = null;
-  if (ctx.tariff && complete) {
+  if (ctx.tariff && pkg.solarKw !== null) {
     const now = calculateBill(ctx.tariff, ctx.monthlyKwh);
     const after = calculateBill(ctx.tariff, Math.max(0, ctx.monthlyKwh - offsetKwh));
     monthlySavings = now.monthlyEquivalent - after.monthlyEquivalent;
@@ -192,6 +196,8 @@ export function evaluatePackage(pkg: SolarPackage, ctx: PackageContext): Package
   return {
     pkg, complete, deliverableKwh: deliverable,
     autonomyDays, offgridSolarCoverage: offgridCoverage, inverterCoversHouse,
+    wholeHouseBackupHours: dailyAll > 0 ? deliverable / (dailyAll / 24) : 0,
+    savingsBasis: complete ? "system" : "solar-only",
     backupHours, inverterCoversBackup,
     solarOffsetPct: offsetShare * 100,
     monthlySavings, annualSavings: annual,
@@ -215,3 +221,69 @@ export function matchPackages(fits: PackageFit[], kind: "hybrid" | "offgrid"): P
 }
 
 export type { LoadSummary };
+
+
+// ---------------------------------------------------------------------------
+// Growth plan: start now, add more power later, using the catalogue as stepping stones.
+//
+// ASSUMPTION (confirm with the installer): moving up a package reuses the existing equipment and
+// costs the difference in package prices. Whether a given package can really be expanded
+// (extra panels, parallel inverters, more battery modules) must be confirmed per package.
+// ---------------------------------------------------------------------------
+
+export interface PlanStage {
+  index: number;
+  title: string;
+  goals: string[];
+  fit: PackageFit;
+  /** Extra money needed to reach this stage from the previous one (assumes equipment is reused). */
+  stepCost: number | null;
+  /** Years of the previous stage's savings needed to pay for this step on its own. */
+  yearsOfSavingsToFund: number | null;
+}
+
+export interface PlanOptions {
+  backupHours: number;
+  offsetTargetPct: number; // 0–100
+}
+
+export function buildGrowthPlan(fits: PackageFit[], opt: PlanOptions, offgrid: PackageFit | null): PlanStage[] {
+  const systems = fits.filter(f => f.complete).sort((a, b) => a.pkg.price - b.pkg.price);
+  const wholeOk = (f: PackageFit) => f.inverterCoversHouse && f.wholeHouseBackupHours >= opt.backupHours - 1e-9;
+  const base = systems.find(f => f.meetsHybrid);
+  if (!base) return [];
+
+  type Goal = { f: PackageFit | undefined; label: string };
+  const goals: Goal[] = [
+    { f: base, label: "Backup for your chosen appliances" },
+    { f: systems.find(f => f.meetsHybrid && f.solarOffsetPct >= opt.offsetTargetPct - 0.5), label: `Solar covering ${opt.offsetTargetPct}% of your electricity` },
+    { f: systems.find(f => f.meetsHybrid && wholeOk(f)), label: "Whole-house backup" },
+    { f: offgrid ?? undefined, label: "Fully off-grid" }
+  ];
+
+  // Optional smaller first step with partial backup, if it is meaningfully useful and cheaper.
+  const starter = systems.find(f => f.pkg.price < base.pkg.price && f.inverterCoversBackup && f.backupHours >= opt.backupHours * 0.25);
+
+  const byPkg = new Map<string, { fit: PackageFit; goals: string[] }>();
+  if (starter) byPkg.set(starter.pkg.id, { fit: starter, goals: ["A smaller, cheaper first step with partial backup"] });
+  for (const g of goals) {
+    if (!g.f) continue;
+    const e = byPkg.get(g.f.pkg.id);
+    if (e) e.goals.push(g.label); else byPkg.set(g.f.pkg.id, { fit: g.f, goals: [g.label] });
+  }
+
+  const ordered = [...byPkg.values()].sort((a, b) => a.fit.pkg.price - b.fit.pkg.price);
+  return ordered.map((e, i) => {
+    const prev = i > 0 ? ordered[i - 1].fit : null;
+    const step = prev ? e.fit.pkg.price - prev.pkg.price : null;
+    const prevAnnual = prev?.annualSavings ?? null;
+    return {
+      index: i + 1,
+      title: i === 0 ? (starter && e.fit.pkg.id === starter.pkg.id ? "Start small" : "Start here") : "Add more power",
+      goals: e.goals,
+      fit: e.fit,
+      stepCost: step,
+      yearsOfSavingsToFund: step !== null && prevAnnual && prevAnnual > 0 ? step / prevAnnual : null
+    };
+  });
+}
