@@ -1,4 +1,4 @@
-# SolarWise — starter build (v0.5.0)
+# SolarWise — starter build (v0.5.1)
 
 This is the first runnable web build of SolarWise. It includes:
 - A household/location intake section
@@ -43,7 +43,7 @@ This is a development foundation, not a final solar design or an installer quota
 - Only Trinidad and Tobago (T&TEC) has an official tariff loaded. Other countries use a rate you type in from your own bill.
 
 ## SolarWise packages (src/packages.ts)
-The 12 Trinidad and Tobago packages (components, small backup, residential, commercial) live in `src/packages.ts` with their prices. For each household the app picks the cheapest complete package that meets the requirement, and shows what every package would give that household: backup hours, share of electricity covered by solar, monthly savings and payback. In Trinidad and Tobago the cost shown is the package price.
+The 13 Trinidad and Tobago packages (components, small backup, residential, commercial) live in `src/packages.ts` with their prices. For each household the app picks the cheapest complete package that meets the requirement, and shows what every package would give that household: backup hours, share of electricity covered by solar, monthly savings and payback. In Trinidad and Tobago the cost shown is the package price.
 
 **Please confirm these assumptions (the price list did not state them), then edit the entries if they are wrong:**
 - For packages named like "6kW + 10kWh", the kW figure is both the solar array and the inverter rating.
