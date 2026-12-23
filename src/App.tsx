@@ -9,6 +9,8 @@ import type { ParsedBill } from "./billing";
 import { scanBillImage } from "./billScan";
 import { recommendSystems, scopeLabels } from "./system";
 import type { BackupScope } from "./system";
+import { packagesFor, evaluatePackage, matchPackages } from "./packages";
+import type { PackageFit, PackageMatch, SolarPackage } from "./packages";
 
 const initial: Appliance[] = [
   { id: crypto.randomUUID(), name: "Main refrigerator", category: "refrigerator", quantity: 1, watts: 150, hoursPerDay: 8, daysPerMonth: 30, essential: true },
@@ -81,7 +83,7 @@ export default function App() {
 
   const isTT = country === "Trinidad and Tobago";
   const yieldVal = yieldStr !== null ? (Number(yieldStr) > 0 ? Number(yieldStr) : null) : (isTT ? 4.3 : null);
-  const pvPrice = pvPriceStr !== null ? (pvPriceStr === "" ? null : Number(pvPriceStr)) : (isTT ? 11000 : null);
+  const pvPrice = pvPriceStr !== null ? (pvPriceStr === "" ? null : Number(pvPriceStr)) : null;
   const rec = useMemo(() => recommendSystems(appliances, {
     usageScale: scale, yieldKwhPerKwpDay: yieldVal,
     depthOfDischarge: dodPct / 100, batteryEfficiency: effPct / 100,
@@ -91,6 +93,17 @@ export default function App() {
     pricePerKwInverter: invPriceStr !== "" ? Number(invPriceStr) : null,
     pricePerKwhBattery: battPriceStr !== "" ? Number(battPriceStr) : null
   }, tariff), [appliances, scale, yieldVal, dodPct, effPct, autonomy, offsetPct, backupHours, scope, pvPrice, invPriceStr, battPriceStr, tariff]);
+
+  const catalogue = useMemo(() => packagesFor(country), [country]);
+  const fits = useMemo(() => {
+    if (!rec.ready || yieldVal === null || catalogue.length === 0) return [] as PackageFit[];
+    const ctx = { rec, yieldKwhPerKwpDay: yieldVal, depthOfDischarge: dodPct / 100, batteryEfficiency: effPct / 100, backupHours, tariff, monthlyKwh };
+    return catalogue.map(pk => evaluatePackage(pk, ctx)).filter((f): f is PackageFit => f !== null);
+  }, [rec, yieldVal, catalogue, dodPct, effPct, backupHours, tariff, monthlyKwh]);
+  const hybMatch = useMemo(() => matchPackages(fits, "hybrid"), [fits]);
+  const offMatch = useMemo(() => matchPackages(fits, "offgrid"), [fits]);
+  const pm = (pk: SolarPackage) => `${pk.currency === "TTD" ? "TT$" : pk.currency + " "}${Math.round(pk.price).toLocaleString("en-US")}`;
+  const hrs = (n: number) => n >= 48 ? `${(n / 24).toFixed(1)} days` : `${n.toFixed(0)} hours`;
 
   const onBillPhoto = async (file: File | undefined) => {
     if (!file) return;
@@ -241,11 +254,11 @@ export default function App() {
               <label>Solar yield (kWh per kW per day)<input type="number" min="0" step="0.1" value={yieldStr ?? (isTT ? "4.3" : "")} onChange={e=>setYieldStr(e.target.value)} placeholder="look up at globalsolaratlas.info"/></label>
               <label>Battery usable depth (%)<input type="number" min="30" max="100" value={dodPct} onChange={e=>setDodPct(Math.min(100,Math.max(30,Number(e.target.value))))}/></label>
               <label>Battery round-trip efficiency (%)<input type="number" min="60" max="100" value={effPct} onChange={e=>setEffPct(Math.min(100,Math.max(60,Number(e.target.value))))}/></label>
-              <label>Solar array installed price per kW<input type="number" min="0" value={pvPriceStr ?? (isTT ? "11000" : "")} onChange={e=>setPvPriceStr(e.target.value)} placeholder="from installer quote"/></label>
+              <label>Solar array installed price per kW<input type="number" min="0" value={pvPriceStr ?? ""} onChange={e=>setPvPriceStr(e.target.value)} placeholder="from installer quote"/></label>
               <label>Hybrid / off-grid inverter price per kW<input type="number" min="0" value={invPriceStr} onChange={e=>setInvPriceStr(e.target.value)} placeholder="from installer quote"/></label>
               <label>Battery price per kWh<input type="number" min="0" value={battPriceStr} onChange={e=>setBattPriceStr(e.target.value)} placeholder="from installer quote"/></label>
             </div>
-            <small className="tariff-meta">Solar yield of 4.3 kWh/kW/day is the Global Solar Atlas national average for Trinidad and Tobago (as reported by PVknowhow). The TT$11,000/kW starting price comes from a Trinidad Guardian analysis of rooftop solar (no battery); other published T&T figures range from about TT$12,000 to TT$45,000 per kW, so treat it only as a starting point. No reliable T&T inverter or battery price was found, so those are left for your installer's quote. Prices are in whatever currency your quotes use.</small>
+            <small className="tariff-meta">Solar yield of 4.3 kWh/kW/day is the Global Solar Atlas national average for Trinidad and Tobago (as reported by PVknowhow). In Trinidad and Tobago the cost comes from the SolarWise package prices, so the three price boxes are only needed for custom quotes or other countries. Prices are in whatever currency your quotes use.</small>
           </details>
         </div>
 
@@ -253,6 +266,41 @@ export default function App() {
         {!rec.ready || !rec.offgrid || !rec.hybrid ? <div className="panel"><p className="muted">{rec.missing}</p></div> : (() => {
           const o = rec.offgrid, h = rec.hybrid;
           const kw = (n: number) => `${n.toFixed(1)} kW`;
+          const hp = hybMatch.best, op = offMatch.best;
+          const hybSavings = hp ? hp.monthlySavings : h.monthlySavings;
+          const hybPayback = hp ? hp.paybackYears : h.paybackYears;
+          const offPayback = op && o.annualSavings ? op.pkg.price / o.annualSavings : o.paybackYears;
+          const specLine = (pk: SolarPackage) => `${pk.solarKw} kW solar · ${pk.inverterKw} kW inverter · ${pk.batteryKwhNominal} kWh ${pk.batteryType ?? "battery"}`;
+          const pkgBox = (m: PackageMatch, kind: "hybrid" | "offgrid") => {
+            if (catalogue.length === 0) return null;
+            const f = m.best ?? m.closest;
+            if (!f) return null;
+            const met = !!m.best;
+            const shortfalls: string[] = [];
+            if (!met) {
+              if (kind === "hybrid") {
+                if (!f.inverterCoversBackup) shortfalls.push(`its inverter is smaller than the ${kw(h.inverterKw)} your backed-up appliances need`);
+                if (f.backupHours < backupHours) shortfalls.push(`its battery gives about ${hrs(f.backupHours)} of backup, not ${backupHours} hours`);
+              } else {
+                if (!f.inverterCoversHouse) shortfalls.push(`its inverter is smaller than the ${kw(o.inverterKw)} the whole house needs`);
+                if (f.offgridSolarCoverage < 1) shortfalls.push(`its solar covers about ${Math.round(f.offgridSolarCoverage * 100)}% of your daily use`);
+                if (f.autonomyDays < o.autonomyDays) shortfalls.push(`its battery runs the whole house for about ${hrs(f.autonomyDays * 24)} without sun, not ${o.autonomyDays} day${o.autonomyDays > 1 ? "s" : ""}`);
+              }
+            }
+            return <div className={met ? "pkg-box ok" : "pkg-box warn"}>
+              <b>{met ? "Matching SolarWise package" : "No single SolarWise package fully covers this"}</b>
+              <div className="pkg-name">{f.pkg.name}<span>{pm(f.pkg)}</span></div>
+              <small>{specLine(f.pkg)}</small>
+              {kind === "hybrid"
+                ? <small>Backup for your {h.backedUpCount} chosen appliance{h.backedUpCount === 1 ? "" : "s"}: about <strong>{hrs(f.backupHours)}</strong>. Solar covers about <strong>{Math.round(f.solarOffsetPct)}%</strong> of your electricity.</small>
+                : <small>Runs the whole house for about <strong>{hrs(f.autonomyDays * 24)}</strong> without sun. {f.offgridSolarCoverage >= 1 ? "Its solar array more than covers your daily use." : <>Solar covers about <strong>{Math.round(f.offgridSolarCoverage * 100)}%</strong> of daily use.</>}</small>}
+              {!met && <small>{"Closest complete package: " + shortfalls.join("; ") + ". Talk to the installer about a custom or combined system."}</small>}
+              {f.pkg.caution && <small>{f.pkg.caution}</small>}
+            </div>;
+          };
+          const priceBlock = (c: typeof o.costs, f: PackageFit | null) => f
+            ? <div className="recommend strong"><span>Package price ({f.pkg.name})</span><b>{pm(f.pkg)}</b></div>
+            : costRows(c);
           const costRows = (c: typeof o.costs) => <>
             {c.pv !== null && <div className="recommend"><span>Solar panels (installed)</span><b>≈ {cost(c.pv)}</b></div>}
             {c.inverter !== null && <div className="recommend"><span>Inverter</span><b>≈ {cost(c.inverter)}</b></div>}
@@ -269,9 +317,10 @@ export default function App() {
               <div className="recommend"><span>Battery (nominal) / usable</span><b>{o.batteryKwh.toFixed(1)} / {o.batteryUsableKwh.toFixed(1)} kWh</b></div>
               <div className="recommend"><span>Daily use / daily solar generation</span><b>{money(o.dailyUseKwh)} / {money(o.dailyGenerationKwh)} kWh</b></div>
               <div className="recommend"><span>Expected backup with no sun</span><b>{o.autonomyDays} day{o.autonomyDays>1?"s":""} (whole house)</b></div>
-              {costRows(o.costs)}
+              {pkgBox(offMatch, "offgrid")}
+              {priceBlock(o.costs, op)}
               <div className="recommend"><span>Grid bill avoided</span><b>{o.annualSavings!==null ? `≈ ${cost(o.annualSavings/12)} / month` : "Enter a rate"}</b></div>
-              <div className="recommend"><span>Estimated payback</span><b>{o.paybackYears!==null ? `${o.paybackYears.toFixed(1)} years` : "Needs full cost"}</b></div>
+              <div className="recommend"><span>Estimated payback</span><b>{offPayback!==null ? `${offPayback.toFixed(1)} years` : "Needs full cost"}</b></div>
               <ul className="pros"><li>No dependence on the utility.</li><li>Needs a much larger battery, and solar must meet all demand.</li><li>A backup generator may be needed in long spells of poor weather.</li></ul>
             </article>
             <article className="sys-card">
@@ -282,22 +331,47 @@ export default function App() {
               <div className="recommend"><span>Battery (nominal) / usable</span><b>{h.batteryKwh.toFixed(1)} / {h.batteryUsableKwh.toFixed(1)} kWh</b></div>
               <div className="recommend"><span>Daily solar generation</span><b>{money(h.dailyGenerationKwh)} kWh</b></div>
               <div className="recommend"><span>Backup: {h.backedUpCount} appliance{h.backedUpCount===1?"":"s"} ({money(h.backedUpDailyKwh)} kWh/day), battery only</span><b>≈ {h.backupHours>=48?`${(h.backupHours/24).toFixed(1)} days`:`${h.backupHours.toFixed(0)} hours`}</b></div>
-              {costRows(h.costs)}
-              <div className="recommend"><span>Bill savings</span><b>{h.monthlySavings!==null ? `≈ ${cost(h.monthlySavings)} / month` : "Enter a rate"}</b></div>
-              <div className="recommend"><span>Estimated payback</span><b>{h.paybackYears!==null ? `${h.paybackYears.toFixed(1)} years` : "Needs full cost"}</b></div>
+              {pkgBox(hybMatch, "hybrid")}
+              {priceBlock(h.costs, hp)}
+              <div className="recommend"><span>Bill savings</span><b>{hybSavings!==null ? `≈ ${cost(hybSavings)} / month` : "Enter a rate"}</b></div>
+              <div className="recommend"><span>Estimated payback</span><b>{hybPayback!==null ? `${hybPayback.toFixed(1)} years` : "Needs full cost"}</b></div>
               <ul className="pros"><li>Stays on the grid, which tops up when solar falls short.</li><li>Battery is sized for the appliances you chose, not the whole house.</li><li>Needs far less battery than off-grid.</li></ul>
             </article>
           </div>
           <div className="panel verdict">
             <b>Reading these results</b>
             <ul>
-              {h.paybackYears!==null && <li>The hybrid system would take about <strong>{h.paybackYears.toFixed(1)} years</strong> to pay for itself through bill savings alone{h.paybackYears>=15 ? ", which is a long time" : ""}. Battery and inverter replacement are not included.</li>}
+              {hybPayback!==null && <li>The hybrid system would take about <strong>{hybPayback.toFixed(1)} years</strong> to pay for itself through bill savings alone{hybPayback>=15 ? ", which is a long time" : ""}. Battery and inverter replacement are not included.</li>}
               {bill && bill.tariff.official && <li>Your average all-in price is about <strong>{cost(bill.averageRate)} per kWh</strong>. The lower the price you pay the grid, the longer solar takes to pay back, so backup power is often the stronger reason to buy a hybrid system.</li>}
-              {o.paybackYears!==null && o.paybackYears > 0 && <li>Going fully off-grid removes your whole bill but needs <strong>{(o.batteryKwh/Math.max(h.batteryKwh,0.5)).toFixed(0)}× the battery</strong> of the hybrid design.</li>}
+              {offPayback!==null && offPayback > 0 && <li>Going fully off-grid removes your whole bill but needs <strong>{(o.batteryKwh/Math.max(h.batteryKwh,0.5)).toFixed(0)}× the battery</strong> of the hybrid design.</li>}
               <li>SolarWise assumes the grid pays nothing for exported power, so savings only count solar energy you use yourself. The hybrid size assumes your daytime loads and battery can use the share of solar you chose; a time-of-day load profile is a later milestone.</li>
-              <li>Costs use the prices in the assumptions above. Get quotes from installers before deciding. These are planning estimates, not an equipment design.</li>
+              <li>{catalogue.length>0 ? "Prices are the SolarWise package prices. Package specs and prices should be confirmed with the installer before you buy." : "Costs use the prices in the assumptions above. Get quotes from installers before deciding."} These are planning estimates, not an equipment design.</li>
             </ul>
           </div></>; })()}
+
+        {catalogue.length>0 && <>
+          <div className="section-heading"><div><span className="step">06</span><div><h2>All SolarWise packages</h2><p>How each package suits your household, based on your appliances, backup goal and bill.</p></div></div></div>
+          {fits.length===0 ? <div className="panel"><p className="muted">Add appliances and a solar yield to compare packages.</p></div> : <div className="panel">
+            <div className="table-wrap"><table className="pkg-table"><thead><tr><th>Package</th><th>Price</th><th>Backup ({scope==="whole"?"whole house":scope==="essential_ac"?"essentials + AC":"essentials"})</th><th>Solar covers</th><th>Saves / month</th><th>Payback</th><th>For you</th></tr></thead><tbody>
+              {fits.map(f=>{
+                const best = hybMatch.best?.pkg.id===f.pkg.id;
+                return <tr key={f.pkg.id} className={best?"best":""}>
+                  <td><b>{f.pkg.name}</b><small>{f.pkg.group}</small></td>
+                  <td>{pm(f.pkg)}</td>
+                  {f.complete ? <>
+                    <td>{hrs(f.backupHours)}</td>
+                    <td>{Math.round(f.solarOffsetPct)}%</td>
+                    <td>{f.monthlySavings!==null ? cost(f.monthlySavings) : "–"}</td>
+                    <td>{f.paybackYears!==null ? `${f.paybackYears.toFixed(1)} yrs` : "–"}</td>
+                    <td>{best ? "Best match" : f.meetsHybrid ? "Meets your goal" : !f.inverterCoversBackup ? "Inverter too small" : "Backup too short"}</td>
+                  </> : <td colSpan={5} className="muted">Components only. Battery and inverter must be confirmed with your installer.</td>}
+                </tr>;
+              })}
+            </tbody></table></div>
+            <small className="tariff-meta">Backup hours assume the battery alone, with no sun. Solar share and savings follow your tariff tiers and assume no payment for exported power. For the residential and commercial packages, the first number in the name is assumed to be both the solar array and inverter rating, and batteries are assumed to be lithium at the usable depth in your assumptions (the 1.2kW package uses its lead-acid 50%). Confirm exact specs with the installer.</small>
+            <div className="pkg-details">{catalogue.map(pk=><details key={pk.id}><summary>{pk.name} · {pm(pk)}</summary><p>{pk.summary}</p><ul>{pk.suitableFor.map(x=><li key={x}>{x}</li>)}</ul>{pk.caution && <p className="muted">{pk.caution}</p>}</details>)}</div>
+          </div>}
+        </>}
         </section>
 
       <aside className="sidecol">
@@ -337,6 +411,6 @@ export default function App() {
         <div className="side-note"><ShieldCheck size={19}/><div><b>No one-size-fits-all system.</b><p>SolarWise sizes both an off-grid and a hybrid system so you can compare them before you spend money.</p></div></div>
       </aside>
     </div>
-    <footer><b>SolarWise</b><span>Built for informed energy decisions.</span><span>Development build 0.3.0</span></footer>
+    <footer><b>SolarWise</b><span>Built for informed energy decisions.</span><span>Development build 0.4.0</span></footer>
   </main>;
 }
