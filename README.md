@@ -1,4 +1,4 @@
-# SolarWise — starter build (v0.4.0)
+# SolarWise — starter build (v0.5.0)
 
 This is the first runnable web build of SolarWise. It includes:
 - A household/location intake section
@@ -49,6 +49,10 @@ The 12 Trinidad and Tobago packages (components, small backup, residential, comm
 - For packages named like "6kW + 10kWh", the kW figure is both the solar array and the inverter rating.
 - Their batteries are lithium-type at the usable depth in the assumptions (default 80%). The 1.2kW package uses its stated lead-acid 50%.
 - The 100W, 500W and 800W + 400W wind packages are components only, never auto-recommended.
+**Savings for every package:** all 12 packages show a monthly saving and payback. For the "components" packages the saving assumes the buyer adds whatever inverter/battery is needed to use the power, and their payback excludes that extra cost. The wind turbine's output is not counted because it depends on wind.
+
+**Growth plan (section 07):** `buildGrowthPlan()` in `src/packages.ts` turns the catalogue into stepping stones: an optional smaller first step, then the cheapest package that meets the backup goal, the solar-savings target, whole-house backup and finally off-grid. Each step shows its extra cost. This ASSUMES moving up a package reuses the existing equipment and costs the price difference. Confirm which packages can really be expanded, and the real upgrade prices, then adjust the logic if needed.
+
 To change a price or spec, edit the entry in `src/packages.ts`. To add another country, add entries with that `country` name.
 
 ## How the system sizing works (src/system.ts)
