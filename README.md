@@ -1,4 +1,4 @@
-# SolarWise — starter build (v0.3.0)
+# SolarWise — starter build (v0.4.0)
 
 This is the first runnable web build of SolarWise. It includes:
 - A household/location intake section
@@ -41,6 +41,15 @@ This is a development foundation, not a final solar design or an installer quota
 - Battery sizing is preliminary. It must be refined using time-of-day load profiles, usable battery capacity, reserve settings, inverter efficiency, surge loads and the relationship between daily use and outage operation.
 - Tariffs: see "Electricity tariffs" below. Only verified official rates are ever used.
 - Only Trinidad and Tobago (T&TEC) has an official tariff loaded. Other countries use a rate you type in from your own bill.
+
+## SolarWise packages (src/packages.ts)
+The 12 Trinidad and Tobago packages (components, small backup, residential, commercial) live in `src/packages.ts` with their prices. For each household the app picks the cheapest complete package that meets the requirement, and shows what every package would give that household: backup hours, share of electricity covered by solar, monthly savings and payback. In Trinidad and Tobago the cost shown is the package price.
+
+**Please confirm these assumptions (the price list did not state them), then edit the entries if they are wrong:**
+- For packages named like "6kW + 10kWh", the kW figure is both the solar array and the inverter rating.
+- Their batteries are lithium-type at the usable depth in the assumptions (default 80%). The 1.2kW package uses its stated lead-acid 50%.
+- The 100W, 500W and 800W + 400W wind packages are components only, never auto-recommended.
+To change a price or spec, edit the entry in `src/packages.ts`. To add another country, add entries with that `country` name.
 
 ## How the system sizing works (src/system.ts)
 - Daily use = appliance kWh (scaled to your real bill if you entered one).
